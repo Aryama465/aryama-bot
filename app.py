@@ -7,6 +7,9 @@ from telegram.ext import Application, MessageHandler, CallbackQueryHandler, filt
 
 TOKEN = os.environ["BOT_TOKEN"]
 
+# آیدی تلگرام پشتیبان را اینجا بنویس
+SUPPORT = "@aryamastyle"
+
 # کد سفارش: (مبدأ، تاریخ ثبت شمسی)
 ORDERS = {
     "48213": ("دبی", "1405/08/01"),
@@ -24,24 +27,27 @@ async def message(update, context):
     code = update.message.text.strip().translate(FA)
     if code == "/start":
         await update.message.reply_text(
-            "سلام، به فروشگاه ما خوش آمدید 🌷\n"
-            "برای پیگیری، لطفاً کد سفارش خود را ارسال کنید.")
+            "درود و احترام 🌷\n"
+            "به سامانه‌ی پیگیری سفارش فروشگاه آریاما خوش آمدید.\n\n"
+            "لطفاً کد سفارش خود را ارسال فرمایید.")
         return
     if code not in ORDERS:
         await update.message.reply_text(
-            "متأسفانه سفارشی با این کد پیدا نشد. 🙏\n"
-            "لطفاً کد را بررسی و دوباره ارسال کنید.")
+            "سفارشی با این کد در سامانه یافت نشد.\n"
+            "لطفاً کد را بررسی و مجدداً ارسال فرمایید.\n\n"
+            f"پشتیبانی: {SUPPORT}")
         return
     origin, d = ORDERS[code]
     low, high = WEEKS[origin]
-    button = InlineKeyboardButton("مهلت گذشته و هنوز نرسیده", callback_data=code)
+    button = InlineKeyboardButton("مهلت تحویل گذشته و سفارش نرسیده", callback_data=code)
     await update.message.reply_text(
-        "مشتری گرامی، از اعتماد شما سپاسگزاریم 🌷\n\n"
+        "مشتری گرامی، از اعتماد و انتخاب شما سپاسگزاریم 🌷\n\n"
+        f"🔖 کد سفارش: {code}\n"
         f"📦 مسیر ارسال: باربری {origin}\n"
-        f"🗓 تاریخ ثبت سفارش: {d}\n"
-        f"⏳ زمان تحویل: {low} تا {high} هفته\n"
-        f"✅ مهلت تحویل: {due_date(code).strftime('%Y/%m/%d')}\n\n"
-        "سفارش شما ثبت شده و پیگیر آن هستیم؛ جای نگرانی نیست.",
+        f"🗓 تاریخ ثبت: {d}\n"
+        f"⏳ بازه‌ی تحویل: {low} تا {high} هفته\n"
+        f"✅ آخرین مهلت تحویل: {due_date(code).strftime('%Y/%m/%d')}\n\n"
+        "سفارش شما در روند ارسال قرار دارد و با دقت پیگیری می‌شود.",
         reply_markup=InlineKeyboardMarkup([[button]]))
 
 async def late(update, context):
@@ -52,16 +58,17 @@ async def late(update, context):
     due = due_date(q.data)
     today = jdatetime.date.today()
     if today <= due:
-        text = (f"نگران نباشید 🌷 سفارش شما هنوز در بازه‌ی تحویل است "
-                f"و مهلت آن تا {due.strftime('%Y/%m/%d')} است.")
+        text = ("مشتری گرامی، سفارش شما همچنان در بازه‌ی تحویل قرار دارد.\n"
+                f"آخرین مهلت تحویل: {due.strftime('%Y/%m/%d')}")
     elif today <= due + timedelta(weeks=2):
-        text = ("مشتری گرامی، از صبوری شما سپاسگزاریم 🙏\n"
-                "با توجه به شرایط فعلی، این تأخیر در باربری طبیعی است. "
-                "سفارش شما حداکثر تا یک و نیم الی دو هفته‌ی آینده می‌رسد. "
-                "جای نگرانی نیست، ما کنار شما هستیم.")
+        text = ("مشتری گرامی، از شکیبایی شما سپاسگزاریم 🙏\n"
+                "با توجه به شرایط فعلی باربری، این تأخیر طبیعی است و سفارش شما "
+                "حداکثر تا یک و نیم الی دو هفته‌ی آینده به دستتان می‌رسد.\n\n"
+                f"پشتیبانی: {SUPPORT}")
     else:
-        text = ("بابت تأخیر پیش‌آمده عذرخواهی می‌کنیم 🙏\n"
-                "لطفاً کد سفارش را برای پشتیبانی بفرستید تا پیگیری ویژه شود.")
+        text = ("مشتری گرامی، بابت تأخیر پیش‌آمده صمیمانه پوزش می‌خواهیم.\n"
+                "لطفاً کد سفارش خود را برای پشتیبانی ارسال فرمایید تا "
+                f"به صورت ویژه پیگیری شود:\n{SUPPORT}")
     await q.message.reply_text(text)
 
 class Health(BaseHTTPRequestHandler):

@@ -1,4 +1,4 @@
-import os, threading
+import asyncio, csv, io, os, re, threading, time, urllib.request
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import jdatetime
@@ -10,18 +10,49 @@ TOKEN = os.environ["BOT_TOKEN"]
 # آیدی تلگرام پشتیبان را اینجا بنویس
 SUPPORT = "@aryamastyle"
 
-# کد سفارش: (مبدأ، تاریخ ثبت شمسی)
-ORDERS = {
-    "48213": ("دبی", "1405/08/01"),
-    "50917": ("ترکیه", "1405/09/20"),
-}
 WEEKS = {"دبی": (5, 7), "ترکیه": (3, 5)}
-FA = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+FA = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "0123456789" * 2)
+SHEET_ID = re.search(r"/d/([\w-]+)", os.environ["SHEET_URL"]).group(1)
+CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv"
+CACHE = {"time": 0.0, "orders": {}}
 
-def due_date(code):
-    origin, d = ORDERS[code]
-    y, m, day = map(int, d.split("/"))
-    return jdatetime.date(y, m, day) + timedelta(weeks=WEEKS[origin][1])
+def clean(code):
+    return re.sub(r"[^A-Z0-9]", "", code.translate(FA).upper())
+
+def parse_date(text):
+    a, b, c = (int(x) for x in re.findall(r"\d+", text.translate(FA))[:3])
+    y, m, d = (a, b, c) if a > 1000 else (c, a, b)
+    return jdatetime.date(y, m, d)
+
+def parse(text):
+    orders = {}
+    for row in csv.DictReader(io.StringIO(text)):
+        origin = (row.get("origin") or "").strip().replace("ي", "ی")
+        if origin not in WEEKS:
+            continue
+        try:
+            date = parse_date(row.get("date") or "")
+        except ValueError:
+            continue
+        shown = (row.get("code") or "").strip().upper()
+        orders[clean(shown)] = (origin, date, shown)
+    return orders
+
+def download():
+    with urllib.request.urlopen(CSV_URL, timeout=20) as r:
+        return r.read().decode("utf-8-sig")
+
+async def get_orders():
+    if time.time() - CACHE["time"] > 60:
+        try:
+            CACHE["orders"] = parse(await asyncio.to_thread(download))
+            CACHE["time"] = time.time()
+        except Exception as e:
+            print("sheet error:", e, flush=True)
+    return CACHE["orders"]
+
+def due_date(order):
+    return order[1] + timedelta(weeks=WEEKS[order[0]][1])
 
 async def message(update, context):
     code = update.message.text.strip().translate(FA)
@@ -31,31 +62,35 @@ async def message(update, context):
             "به سامانه‌ی پیگیری سفارش فروشگاه آریاما خوش آمدید.\n\n"
             "لطفاً کد سفارش خود را ارسال فرمایید.")
         return
-    if code not in ORDERS:
+    orders = await get_orders()
+    key = clean(code)
+    if key not in orders:
         await update.message.reply_text(
             "سفارشی با این کد در سامانه یافت نشد.\n"
             "لطفاً کد را بررسی و مجدداً ارسال فرمایید.\n\n"
             f"پشتیبانی: {SUPPORT}")
         return
-    origin, d = ORDERS[code]
+    origin, date, code = orders[key]
+    d = date.strftime("%Y/%m/%d")
     low, high = WEEKS[origin]
-    button = InlineKeyboardButton("مهلت تحویل گذشته و سفارش نرسیده", callback_data=code)
+    button = InlineKeyboardButton("مهلت تحویل گذشته و سفارش نرسیده", callback_data=key)
     await update.message.reply_text(
         "مشتری گرامی، از اعتماد و انتخاب شما سپاسگزاریم 🌷\n\n"
         f"🔖 کد سفارش: {code}\n"
         f"📦 مسیر ارسال: باربری {origin}\n"
         f"🗓 تاریخ ثبت: {d}\n"
         f"⏳ بازه‌ی تحویل: {low} تا {high} هفته\n"
-        f"✅ آخرین مهلت تحویل: {due_date(code).strftime('%Y/%m/%d')}\n\n"
+        f"✅ آخرین مهلت تحویل: {due_date(orders[key]).strftime('%Y/%m/%d')}\n\n"
         "سفارش شما در روند ارسال قرار دارد و با دقت پیگیری می‌شود.",
         reply_markup=InlineKeyboardMarkup([[button]]))
 
 async def late(update, context):
     q = update.callback_query
     await q.answer()
-    if q.data not in ORDERS:
+    orders = await get_orders()
+    if q.data not in orders:
         return
-    due = due_date(q.data)
+    due = due_date(orders[q.data])
     today = jdatetime.date.today()
     if today <= due:
         text = ("مشتری گرامی، سفارش شما همچنان در بازه‌ی تحویل قرار دارد.\n"
